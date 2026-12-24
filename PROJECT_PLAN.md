@@ -52,6 +52,87 @@ Browser -> web (Django) -> PostgreSQL
 - Publish only the future web service on 127.0.0.1. No published database or Ollama ports. Use db:5432 and ollama:11434 between containers.
 - Locally served assets; no external fonts, CDNs, analytics or cloud fallback.
 
+## Domain model
+
+```text
+auth_user                          Django built-in login
+   │ 1
+   │ n                             owner scoping = the privacy boundary
+   ▼
+Case                               "Refund dispute with Acme"
+   │ owner -> auth_user            every query filtered by request.user
+   │ title, created_at, updated_at
+   │
+   ├──n SourceDocument             pasted/TXT conversation (untrusted input)
+   │      case -> Case
+   │      content (TextField)
+   │      original_filename        null if pasted
+   │      known message date/tz    optional anchors for date resolution
+   │
+   ├──n Commitment
+   │      case -> Case
+   │      source_document -> SourceDocument
+   │      actor, action
+   │      condition_text           "if it does not arrive by Monday"
+   │      original_deadline_wording preserved verbatim
+   │      resolved_deadline        nullable DATE, only with known anchor
+   │      evidence_quote           verbatim span from source
+   │      review_status            proposed / accepted / dismissed
+   │      fulfillment_status       open / done (separate from review)
+   │      origin                   manual vs ai-proposed
+   │
+   ├──n ExtractionJob              durable queue for AI runs (section 4)
+   │      case -> Case
+   │      status: queued / running / succeeded / failed
+   │      model_name, prompt_version, schema_version
+   │      error, retry_count, timestamps
+   │
+   └──n FollowUpDraft              editable draft from accepted facts
+          case -> Case
+          body edited by user; never auto-sent
+```
+
+Core invariant: model suggestions are not facts. review_status and fulfillment_status stay separate; a passed deadline never auto-marks a commitment complete.
+
+## Usage flow and roles
+
+### Actors
+
+- **Case owner (human user):** a person with a local account who tracks commitments made to them by customer-support agents. Multiple accounts exist for testing isolation, but real use is single-owner per account. Roles inside the app are intentionally flat: every account can do everything to its own data and nothing to anyone else's. No admin-facing user management beyond Django admin for the developer.
+- **Support agent (external, never a login):** the other party in pasted conversations. Exists only as text attributed in SourceDocuments and as Commitment.actor. No account, no access.
+- **Web service (system actor):** serves pages, enforces ownership, queues extraction jobs, renders drafts. Never calls Ollama synchronously on the request path.
+- **Worker service (system actor, section 4):** claims queued ExtractionJobs one at a time, calls Ollama, validates output, stores proposed commitments for human review.
+- **Ollama (system actor):** local inference. Receives conversation text only inside extraction prompts; no tools, no browsing, no access to other cases.
+
+### End-to-end flow
+
+```text
+signup/login (local accounts only, no public registration)
+  -> create Case (title)
+  -> paste text or upload bounded UTF-8 TXT -> SourceDocument saved
+  -> optionally supply known message dates + timezone
+  -> [MVP] manually create Commitments while reviewing the source
+  -> [sec 4] or request extraction -> job queued -> worker runs model
+       -> proposed commitments appear for review
+  -> review queue: accept / edit / dismiss each proposal
+       (evidence quote must verify against source before accept)
+  -> accepted commitments: confirm a deadline when wording + anchors allow,
+     otherwise keep original wording with unresolved date
+  -> dashboard: open commitments, due soon, overdue (confirmed deadlines only)
+  -> mark commitments done manually when the agent actually delivers
+  -> generate FollowUpDraft from accepted facts -> edit -> copy out manually
+  -> export case (JSON) or delete case (cascades to all derived records)
+```
+
+### Explicit non-goals in the flow
+
+- No automatic sending, inbox reading, scraping, or notifications to the agent.
+- No public/multi-tenant features: no sharing between accounts, no admin impersonation in app views.
+- No automatic deadline inference: relative dates resolve only with user-supplied message date + timezone.
+- No auto-completion: deadlines passing never change fulfillment_status.
+
+Section 2 build order: Case model -> SourceDocument model + paste/TXT validation -> owner-scoped case views -> manual commitments -> due/overdue views -> export/delete -> two-user isolation test.
+
 ## Existing infrastructure
 
 - compose.yaml: postgres:17.7-bookworm and ollama/ollama:0.40.23; named volumes, health checks and no published ports.
