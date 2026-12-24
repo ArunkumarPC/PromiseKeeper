@@ -1,6 +1,6 @@
 # PromiseKeeper Progress
 
-Use this checklist alongside PROJECT_PLAN.md. Checked means verified or explicitly reported, not merely suggested. Last handoff: 2026-12-23.
+Use this checklist alongside PROJECT_PLAN.md. Checked means verified or explicitly reported, not merely suggested. Last handoff: 2026-12-24.
 
 ## Session handoff
 
@@ -9,7 +9,8 @@ Use this checklist alongside PROJECT_PLAN.md. Checked means verified or explicit
 - User writes application code and runs commands. Assistant teaches/reviews; ask before making changes. Docker setup and these documents were explicitly authorized exceptions.
 - Everything runs in Docker, including Python, Django, ML experiments and tests. No host Python installation required.
 - Never read/share .env values or include private messages in commits/logs.
-- No application code exists yet. Runtime infrastructure health is unverified.
+- No application code exists yet. Runtime infrastructure health verified 2026-12-24 (both services healthy, db accepting connections, persistence confirmed).
+- Repo pushed to personal GitHub: github.com/ArunkumarPC/PromiseKeeper (main, HTTPS remote `origin`). Images bumped to postgres:17.12-bookworm and ollama/ollama:0.40.24 after patch review.
 
 ## 0. Decisions and basic setup
 
@@ -29,21 +30,23 @@ Use this checklist alongside PROJECT_PLAN.md. Checked means verified or explicit
 - [x] User creates local .env (reported; contents intentionally not inspected).
 - [x] Initialize independent Git repository (.git directory observed).
 - [x] Save project plan and progression checklist in this folder.
-- [ ] Confirm .env is ignored using git check-ignore .env.
-- [ ] Review supported image patch versions/security advisories before first pull.
-- [ ] Start infrastructure with docker compose up -d.
-- [ ] Confirm both services become healthy using docker compose ps.
-- [ ] Verify database readiness and Ollama server access inside containers.
-- [ ] Verify persistence across ordinary container restart; do not delete volumes.
+- [x] Confirm .env is ignored using git check-ignore .env.
+- [x] Review supported image patch versions/security advisories before first pull.
+- [x] Start infrastructure with docker compose up -d.
+- [x] Confirm both services become healthy using docker compose ps.
+- [x] Verify database readiness and Ollama server access inside containers.
+- [x] Verify persistence across ordinary container restart; do not delete volumes.
 
 ## 1. Local model feasibility
 
-- [ ] Check exact CPU, RAM and free disk space without installing host dependencies.
-- [ ] Download a suitable quantized local model explicitly; initial candidate qwen3:4b.
-- [ ] Run a small fictional conversation through the model.
-- [ ] Test schema-constrained extraction and unsupported/missing information.
-- [ ] Measure cold/warm latency and memory at bounded context sizes.
-- [ ] Record model version/digest and settings; agree acceptable latency/input limits.
+- [x] Check exact CPU, RAM and free disk space without installing host dependencies. (i7-8650U 4c/8t AVX2, 16 GB RAM, 113 GB free)
+- [x] Download a suitable quantized local model explicitly; initial candidate qwen3:4b. (Also pulled qwen2.5:3b-instruct; see note below.)
+- [x] Run a small fictional conversation through the model.
+- [x] Test schema-constrained extraction and unsupported/missing information. (format:"json" works; observed quote-mismatch and runaway-generation failure modes)
+- [x] Measure cold/warm latency and memory at bounded context sizes. (~5-8 tok/s CPU; cold load ~5s; container ~4.7 GB RAM; throughput decays under sustained load)
+- [x] Record model version/digest and settings; agree acceptable latency/input limits. (qwen2.5:3b-instruct 357c53fb659c chosen as working candidate; qwen3:4b 359d7dd4bcda kept for comparison; ~20s/job acceptable)
+
+Model decision note: qwen3:4b reasoning could not be suppressed (--think=false, /no_think, think:false on /api/generate and /api/chat all failed) and once looped to the 4096 context limit, stalling the serialized queue. qwen2.5:3b-instruct produces bounded JSON via /api/chat + format:"json" + explicit "find ALL" prompts. App must always set num_predict and verify quotes against source text.
 
 ## 2. Python/Django foundation — user types code
 
@@ -118,10 +121,9 @@ Use this checklist alongside PROJECT_PLAN.md. Checked means verified or explicit
 
 ## Resume here
 
-First check Git ignores the environment file, then start services if image review is complete:
+Next: section 2 — Python/Django foundation. User creates a pinned Python Dockerfile and requirements, scaffolds Django inside Docker, and adds the web service (publish 127.0.0.1 only). Everything runs through Compose; no host Python.
 
 ```bash
-git check-ignore .env
 docker compose up -d
 docker compose ps
 ```
